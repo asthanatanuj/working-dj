@@ -1,0 +1,1529 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI DJ — Session Engine</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Barlow:wght@300;400;600;700;900&family=Barlow+Condensed:wght@400;700;900&display=swap" rel="stylesheet">
+<style>
+/* ─── Reset & Variables ──────────────────────────────────── */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --bg: #080a0d;
+  --bg2: #0e1117;
+  --bg3: #141820;
+  --panel: #111418;
+  --border: #1e2530;
+  --border2: #252d38;
+  --green: #00e676;
+  --green-dim: #00b34e;
+  --green-glow: rgba(0, 230, 118, 0.15);
+  --orange: #ff6d00;
+  --orange-dim: #cc5800;
+  --blue: #2979ff;
+  --blue-dim: #1a4fc9;
+  --red: #ff1744;
+  --yellow: #ffd600;
+  --text: #c8d8e8;
+  --text-dim: #5a7080;
+  --text-bright: #e8f4ff;
+  --mono: 'Share Tech Mono', monospace;
+  --sans: 'Barlow', sans-serif;
+  --cond: 'Barlow Condensed', sans-serif;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+
+/* ─── Scanline overlay ────────────────────────────────────── */
+body::before {
+  content: '';
+  position: fixed; inset: 0;
+  background: repeating-linear-gradient(
+    0deg,
+    transparent,
+    transparent 2px,
+    rgba(0,0,0,0.03) 2px,
+    rgba(0,0,0,0.03) 4px
+  );
+  pointer-events: none;
+  z-index: 1000;
+}
+
+/* ─── Header ─────────────────────────────────────────────── */
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 24px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  position: sticky; top: 0; z-index: 100;
+}
+
+.logo {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.logo-icon {
+  width: 36px; height: 36px;
+  background: var(--green);
+  clip-path: polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%);
+  display: flex; align-items: center; justify-content: center;
+  animation: pulse-hex 3s ease-in-out infinite;
+}
+
+@keyframes pulse-hex {
+  0%, 100% { filter: drop-shadow(0 0 6px var(--green)); }
+  50% { filter: drop-shadow(0 0 16px var(--green)); }
+}
+
+.logo-text {
+  font-family: var(--cond);
+  font-weight: 900;
+  font-size: 22px;
+  letter-spacing: 3px;
+  text-transform: uppercase;
+  color: var(--text-bright);
+}
+.logo-text span { color: var(--green); }
+
+#user-info {
+  display: flex; align-items: center; gap: 10px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.status-dot {
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  background: var(--text-dim);
+  animation: blink 2s ease-in-out infinite;
+}
+.status-dot.live { background: var(--green); }
+
+@keyframes blink {
+  0%, 100% { opacity: 1; } 50% { opacity: 0.3; }
+}
+
+/* ─── Layout ─────────────────────────────────────────────── */
+.app {
+  display: grid;
+  grid-template-columns: 280px 1fr 300px;
+  grid-template-rows: auto 1fr;
+  gap: 0;
+  height: calc(100vh - 57px);
+}
+
+/* ─── Panels ─────────────────────────────────────────────── */
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  overflow-y: auto;
+}
+
+.panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  position: sticky; top: 0;
+  background: var(--panel);
+  z-index: 10;
+}
+
+.panel-title {
+  font-family: var(--cond);
+  font-weight: 700;
+  font-size: 11px;
+  letter-spacing: 3px;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+/* ─── Left panel: Crates + Controls ─────────────────────── */
+.panel-left {
+  grid-column: 1;
+  grid-row: 1 / -1;
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+}
+
+/* ─── Center: Now Playing + Mixer ────────────────────────── */
+.center {
+  grid-column: 2;
+  grid-row: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--border);
+}
+
+/* ─── Right: Queue ───────────────────────────────────────── */
+.panel-right {
+  grid-column: 3;
+  grid-row: 1 / -1;
+}
+
+/* ─── Now Playing Card ───────────────────────────────────── */
+#now-playing {
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  background: linear-gradient(180deg, var(--bg3) 0%, var(--panel) 100%);
+  border-bottom: 1px solid var(--border);
+  min-height: 280px;
+}
+
+#album-art {
+  width: 140px; height: 140px;
+  border-radius: 4px;
+  background: var(--bg3);
+  border: 1px solid var(--border2);
+  object-fit: cover;
+  box-shadow: 0 8px 32px rgba(0,0,0,0.6);
+  transition: all 0.3s;
+}
+
+#album-art.spinning {
+  animation: spin 8s linear infinite;
+}
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.track-meta {
+  text-align: center;
+  max-width: 100%;
+}
+
+#track-name {
+  font-family: var(--cond);
+  font-weight: 700;
+  font-size: 22px;
+  color: var(--text-bright);
+  line-height: 1.2;
+  margin-bottom: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 360px;
+}
+
+#track-artist {
+  font-family: var(--sans);
+  font-size: 13px;
+  color: var(--green);
+  margin-bottom: 2px;
+}
+
+#track-album {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+/* ─── Progress bar ───────────────────────────────────────── */
+.progress-wrap {
+  width: 100%;
+  max-width: 380px;
+}
+
+.progress-bar {
+  height: 3px;
+  background: var(--border2);
+  border-radius: 2px;
+  overflow: hidden;
+  margin-bottom: 6px;
+}
+
+.progress-fill {
+  height: 100%;
+  background: var(--green);
+  width: 0%;
+  transition: width 1s linear;
+  box-shadow: 0 0 8px var(--green);
+}
+
+.progress-times {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-dim);
+}
+
+/* ─── Transport controls ─────────────────────────────────── */
+.transport {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.btn-transport {
+  background: none;
+  border: 1px solid var(--border2);
+  color: var(--text);
+  cursor: pointer;
+  border-radius: 3px;
+  font-size: 18px;
+  width: 40px; height: 40px;
+  display: flex; align-items: center; justify-content: center;
+  transition: all 0.15s;
+}
+
+.btn-transport:hover {
+  border-color: var(--green);
+  color: var(--green);
+  box-shadow: 0 0 8px var(--green-glow);
+}
+
+.btn-transport.primary {
+  width: 52px; height: 52px;
+  font-size: 22px;
+  border-color: var(--green);
+  color: var(--green);
+}
+
+.btn-transport.primary:hover {
+  background: var(--green-glow);
+}
+
+/* ─── Track stats badges ─────────────────────────────────── */
+.track-stats {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.stat-badge {
+  font-family: var(--mono);
+  font-size: 10px;
+  padding: 3px 8px;
+  border-radius: 2px;
+  border: 1px solid var(--border2);
+  color: var(--text-dim);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.stat-badge .val {
+  color: var(--text-bright);
+  font-weight: bold;
+}
+
+/* ─── Mixer section ──────────────────────────────────────── */
+.mixer {
+  padding: 20px 24px;
+  border-bottom: 1px solid var(--border);
+}
+
+.mixer-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 16px;
+  margin-top: 12px;
+}
+
+.knob-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.knob-label {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-dim);
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+
+.knob-value {
+  font-family: var(--mono);
+  font-size: 14px;
+  color: var(--green);
+  font-weight: bold;
+}
+
+input[type="range"] {
+  -webkit-appearance: none;
+  width: 100%;
+  height: 4px;
+  background: var(--border2);
+  border-radius: 2px;
+  outline: none;
+  cursor: pointer;
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px; height: 14px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 6px var(--green);
+  cursor: pointer;
+}
+
+/* ─── Session controls ───────────────────────────────────── */
+.session-controls {
+  padding: 20px 24px;
+  flex: 1;
+}
+
+.control-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+  gap: 12px;
+}
+
+.control-label {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-dim);
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  min-width: 80px;
+}
+
+.seg-control {
+  display: flex;
+  gap: 2px;
+  flex: 1;
+}
+
+.seg-btn {
+  flex: 1;
+  background: var(--bg3);
+  border: 1px solid var(--border2);
+  color: var(--text-dim);
+  font-family: var(--mono);
+  font-size: 10px;
+  padding: 5px 4px;
+  cursor: pointer;
+  transition: all 0.15s;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.seg-btn:first-child { border-radius: 2px 0 0 2px; }
+.seg-btn:last-child { border-radius: 0 2px 2px 0; }
+
+.seg-btn:hover, .seg-btn.active {
+  background: var(--green-glow);
+  border-color: var(--green);
+  color: var(--green);
+}
+
+/* ─── Main action buttons ────────────────────────────────── */
+.btn {
+  font-family: var(--cond);
+  font-weight: 700;
+  font-size: 13px;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  padding: 10px 20px;
+  border: 1px solid var(--border2);
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  border-radius: 2px;
+  transition: all 0.15s;
+}
+
+.btn-green {
+  border-color: var(--green);
+  color: var(--green);
+}
+.btn-green:hover {
+  background: var(--green-glow);
+  box-shadow: 0 0 12px var(--green-glow);
+}
+
+.btn-orange {
+  border-color: var(--orange);
+  color: var(--orange);
+}
+.btn-orange:hover { background: rgba(255, 109, 0, 0.1); }
+
+.btn-red {
+  border-color: var(--red);
+  color: var(--red);
+}
+.btn-red:hover { background: rgba(255, 23, 68, 0.1); }
+
+.btn-block { width: 100%; margin-bottom: 8px; }
+
+/* ─── Left panel internals ───────────────────────────────── */
+.panel-left .section {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+/* ─── Crate list ─────────────────────────────────────────── */
+.crate-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  margin: 4px 0;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  background: var(--bg3);
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.crate-item:hover {
+  border-color: var(--green-dim);
+  background: var(--green-glow);
+}
+
+.crate-item.active {
+  border-color: var(--green);
+  background: var(--green-glow);
+}
+
+.crate-name {
+  font-family: var(--cond);
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--text-bright);
+}
+
+.crate-meta {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-dim);
+  text-align: right;
+}
+
+/* ─── Load crate form ────────────────────────────────────── */
+.form-row {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+input[type="text"] {
+  flex: 1;
+  background: var(--bg);
+  border: 1px solid var(--border2);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 7px 10px;
+  border-radius: 2px;
+  outline: none;
+}
+
+input[type="text"]:focus {
+  border-color: var(--green-dim);
+}
+
+input[type="text"]::placeholder { color: var(--text-dim); }
+
+/* ─── Playlist selector ──────────────────────────────────── */
+select {
+  width: 100%;
+  background: var(--bg);
+  border: 1px solid var(--border2);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 7px 10px;
+  border-radius: 2px;
+  outline: none;
+  margin-bottom: 8px;
+  cursor: pointer;
+}
+
+select:focus { border-color: var(--green-dim); }
+
+/* ─── Queue panel ────────────────────────────────────────── */
+.queue-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  transition: background 0.15s;
+  cursor: default;
+}
+
+.queue-item:hover { background: var(--bg3); }
+.queue-item.current { background: var(--green-glow); border-left: 2px solid var(--green); }
+
+.queue-num {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-dim);
+  min-width: 22px;
+  text-align: right;
+}
+
+.queue-thumb {
+  width: 34px; height: 34px;
+  border-radius: 2px;
+  background: var(--bg3);
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.queue-info { flex: 1; min-width: 0; }
+
+.queue-title {
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-bright);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.queue-artist {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.queue-energy {
+  width: 4px;
+  border-radius: 2px;
+  flex-shrink: 0;
+  min-height: 34px;
+  align-self: stretch;
+}
+
+/* ─── VU Meter ───────────────────────────────────────────── */
+.vu-meter {
+  display: flex;
+  gap: 2px;
+  align-items: flex-end;
+  height: 40px;
+}
+
+.vu-bar {
+  width: 4px;
+  background: var(--green);
+  border-radius: 1px;
+  transition: height 0.1s;
+  min-height: 2px;
+}
+
+/* ─── Waveform visualization ─────────────────────────────── */
+#waveform-canvas {
+  width: 100%;
+  height: 60px;
+  display: block;
+}
+
+/* ─── Stats row ──────────────────────────────────────────── */
+.stats-row {
+  display: flex;
+  gap: 12px;
+  padding: 12px 24px;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.stat-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  flex: 1;
+}
+
+.stat-number {
+  font-family: var(--mono);
+  font-size: 20px;
+  color: var(--green);
+  font-weight: bold;
+}
+
+.stat-label {
+  font-family: var(--mono);
+  font-size: 9px;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+
+/* ─── Toast notifications ────────────────────────────────── */
+#toast-container {
+  position: fixed;
+  bottom: 24px; right: 24px;
+  display: flex; flex-direction: column; gap: 8px;
+  z-index: 9000;
+}
+
+.toast {
+  background: var(--panel);
+  border: 1px solid var(--border2);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12px;
+  padding: 10px 16px;
+  border-radius: 3px;
+  animation: slide-in 0.2s ease;
+  box-shadow: 0 4px 20px rgba(0,0,0,0.5);
+}
+
+.toast.success { border-left: 3px solid var(--green); }
+.toast.error { border-left: 3px solid var(--red); }
+.toast.info { border-left: 3px solid var(--blue); }
+
+@keyframes slide-in {
+  from { transform: translateX(20px); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+
+/* ─── Search overlay ─────────────────────────────────────── */
+#search-overlay {
+  display: none;
+  position: fixed; inset: 0;
+  background: rgba(0,0,0,0.8);
+  z-index: 500;
+  align-items: center;
+  justify-content: center;
+}
+
+#search-overlay.open { display: flex; }
+
+.search-modal {
+  background: var(--panel);
+  border: 1px solid var(--border2);
+  border-radius: 4px;
+  width: 520px;
+  max-height: 70vh;
+  overflow-y: auto;
+  padding: 20px;
+}
+
+.search-modal input {
+  width: 100%;
+  font-size: 16px;
+  margin-bottom: 14px;
+}
+
+.search-result {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px;
+  border-radius: 3px;
+  cursor: pointer;
+  transition: background 0.1s;
+  border: 1px solid transparent;
+}
+
+.search-result:hover {
+  background: var(--bg3);
+  border-color: var(--border2);
+}
+
+.search-result img {
+  width: 42px; height: 42px;
+  border-radius: 2px;
+  object-fit: cover;
+}
+
+.search-result-info { flex: 1; }
+.search-result-name {
+  font-family: var(--sans); font-size: 13px; font-weight: 600;
+  color: var(--text-bright);
+}
+.search-result-artist {
+  font-family: var(--mono); font-size: 11px; color: var(--text-dim);
+}
+
+/* ─── Loading state ──────────────────────────────────────── */
+.loading {
+  display: flex; align-items: center; justify-content: center;
+  padding: 40px;
+  color: var(--text-dim);
+  font-family: var(--mono);
+  font-size: 12px;
+  gap: 10px;
+}
+
+.spinner {
+  width: 16px; height: 16px;
+  border: 2px solid var(--border2);
+  border-top-color: var(--green);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+/* ─── Responsive ─────────────────────────────────────────── */
+@media (max-width: 1100px) {
+  .app { grid-template-columns: 240px 1fr; }
+  .panel-right { display: none; }
+}
+
+@media (max-width: 720px) {
+  .app { grid-template-columns: 1fr; }
+  .panel-left { display: none; }
+}
+</style>
+</head>
+<body>
+
+<!-- ─── Header ───────────────────────────────────────────── -->
+<header>
+  <div class="logo">
+    <div class="logo-icon"></div>
+    <span class="logo-text">AI <span>DJ</span></span>
+  </div>
+  <div id="user-info">
+    <div class="status-dot" id="status-dot"></div>
+    <span id="user-name">connecting...</span>
+  </div>
+</header>
+
+<!-- ─── App grid ─────────────────────────────────────────── -->
+<div class="app">
+
+  <!-- ─── LEFT: Crates + Session controls ──────────────── -->
+  <aside class="panel panel-left">
+    <div class="panel-header">
+      <span class="panel-title">Crates</span>
+      <button class="btn btn-green" style="font-size:10px;padding:4px 10px;" onclick="showLoadCrate()">+ Load</button>
+    </div>
+
+    <div class="section" id="load-crate-form" style="display:none;">
+      <select id="playlist-select">
+        <option value="">— Select playlist —</option>
+      </select>
+      <div class="form-row">
+        <input type="text" id="crate-name-input" placeholder="Crate name (e.g. house)">
+        <button class="btn btn-green" style="padding:7px 12px;font-size:11px;" onclick="loadCrate()">Load</button>
+      </div>
+    </div>
+
+    <div id="crates-list" style="padding:8px;">
+      <div class="loading"><div class="spinner"></div>Loading crates...</div>
+    </div>
+
+    <div class="panel-header" style="margin-top:auto;">
+      <span class="panel-title">Session</span>
+    </div>
+
+    <div style="padding:12px 16px;">
+
+      <div class="control-row">
+        <span class="control-label">Energy</span>
+        <div class="seg-control">
+          <button class="seg-btn" onclick="setEnergy('low')">Low</button>
+          <button class="seg-btn active" onclick="setEnergy('mid')">Mid</button>
+          <button class="seg-btn" onclick="setEnergy('high')">High</button>
+        </div>
+      </div>
+
+      <div class="control-row">
+        <span class="control-label">Arc</span>
+        <div class="seg-control">
+          <button class="seg-btn active" data-arc="build" onclick="setArc(this)">Build</button>
+          <button class="seg-btn" data-arc="drop" onclick="setArc(this)">Drop</button>
+          <button class="seg-btn" data-arc="wave" onclick="setArc(this)">Wave</button>
+          <button class="seg-btn" data-arc="steady" onclick="setArc(this)">Steady</button>
+        </div>
+      </div>
+
+      <div class="control-row">
+        <span class="control-label">Harmonic</span>
+        <div class="seg-control">
+          <button class="seg-btn active" id="harmonic-on" onclick="setHarmonic(true)">ON</button>
+          <button class="seg-btn" id="harmonic-off" onclick="setHarmonic(false)">OFF</button>
+        </div>
+      </div>
+
+      <div style="margin-top:16px;">
+        <button class="btn btn-green btn-block" onclick="startSession()">▶ START SESSION</button>
+        <button class="btn btn-orange btn-block" onclick="reorderSession()" style="display:none;" id="reorder-btn">⟳ REORDER QUEUE</button>
+        <button class="btn btn-block" onclick="openSearch()">⊕ INJECT TRACK</button>
+      </div>
+    </div>
+
+    <div style="padding: 0 16px 16px;">
+      <div id="session-stats-mini" style="display:none; padding: 12px; background: var(--bg); border: 1px solid var(--border); border-radius: 2px;">
+        <div class="panel-title" style="margin-bottom:8px;">Session Stats</div>
+        <div style="font-family:var(--mono); font-size:11px; line-height:1.8; color:var(--text-dim);">
+          <div>Played: <span id="stat-played" style="color:var(--green);">0</span></div>
+          <div>Skipped: <span id="stat-skipped" style="color:var(--orange);">0</span></div>
+          <div>Liked: <span id="stat-liked" style="color:var(--blue);">0</span></div>
+          <div>Skip rate: <span id="stat-skiprate" style="color:var(--text);">0%</span></div>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ─── CENTER: Now Playing ───────────────────────────── -->
+  <main class="center">
+
+    <div id="now-playing">
+      <img id="album-art" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'><rect fill='%23141820' width='140' height='140'/><text x='70' y='80' text-anchor='middle' fill='%235a7080' font-size='40'>♫</text></svg>" alt="Album Art">
+
+      <div class="track-meta">
+        <div id="track-name">— No Track Playing —</div>
+        <div id="track-artist" style="color:var(--text-dim);">Start a session to begin</div>
+        <div id="track-album"></div>
+      </div>
+
+      <div class="progress-wrap">
+        <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
+        <div class="progress-times">
+          <span id="time-current">0:00</span>
+          <span id="time-total">0:00</span>
+        </div>
+      </div>
+
+      <div class="transport">
+        <button class="btn-transport" onclick="skipNext()" title="Skip">⏭</button>
+        <button class="btn-transport primary" id="play-pause-btn" onclick="togglePlay()">▶</button>
+        <button class="btn-transport" onclick="recordLike()" title="Like" id="like-btn">♡</button>
+        <button class="btn-transport" onclick="recordSkip()" title="Dislike">✕</button>
+      </div>
+
+      <div class="track-stats" id="track-stats"></div>
+    </div>
+
+    <!-- Waveform / VU -->
+    <div style="padding:16px 24px; border-bottom:1px solid var(--border); background:var(--bg);">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+        <span class="panel-title">Energy Waveform</span>
+        <div class="vu-meter" id="vu-meter"></div>
+      </div>
+      <canvas id="waveform-canvas" height="60"></canvas>
+    </div>
+
+    <!-- Mixer -->
+    <div class="mixer">
+      <span class="panel-title">Mixer</span>
+      <div class="mixer-grid">
+        <div class="knob-group">
+          <span class="knob-label">Energy</span>
+          <input type="range" id="knob-energy" min="0" max="100" value="65" oninput="updateKnob('energy', this.value)">
+          <span class="knob-value" id="val-energy">0.65</span>
+        </div>
+        <div class="knob-group">
+          <span class="knob-label">Tempo min</span>
+          <input type="range" id="knob-tempo-min" min="60" max="160" value="80" oninput="updateKnob('tempo-min', this.value)">
+          <span class="knob-value" id="val-tempo-min">80 BPM</span>
+        </div>
+        <div class="knob-group">
+          <span class="knob-label">Tempo max</span>
+          <input type="range" id="knob-tempo-max" min="80" max="200" value="180" oninput="updateKnob('tempo-max', this.value)">
+          <span class="knob-value" id="val-tempo-max">180 BPM</span>
+        </div>
+        <div class="knob-group">
+          <span class="knob-label">Strictness</span>
+          <input type="range" id="knob-strict" min="0" max="100" value="70" oninput="updateKnob('strictness', this.value)">
+          <span class="knob-value" id="val-strictness">0.70</span>
+        </div>
+        <div class="knob-group">
+          <span class="knob-label">Cooldown</span>
+          <input type="range" id="knob-cooldown" min="1" max="10" value="4" oninput="updateKnob('cooldown', this.value)">
+          <span class="knob-value" id="val-cooldown">4 tracks</span>
+        </div>
+        <div class="knob-group">
+          <span class="knob-label">Volume</span>
+          <input type="range" id="knob-volume" min="0" max="100" value="80" oninput="setVolume(this.value)">
+          <span class="knob-value" id="val-volume">80%</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Stats footer -->
+    <div class="stats-row" id="stats-row" style="display:none;">
+      <div class="stat-item">
+        <span class="stat-number" id="f-played">0</span>
+        <span class="stat-label">Played</span>
+      </div>
+      <div class="stat-item">
+        <span class="stat-number" id="f-queue">0</span>
+        <span class="stat-label">In Queue</span>
+      </div>
+      <div class="stat-item">
+        <span class="stat-number" id="f-skipped">0</span>
+        <span class="stat-label">Skipped</span>
+      </div>
+      <div class="stat-item">
+        <span class="stat-number" id="f-liked">0</span>
+        <span class="stat-label">Liked</span>
+      </div>
+    </div>
+
+  </main>
+
+  <!-- ─── RIGHT: Queue ──────────────────────────────────── -->
+  <aside class="panel panel-right">
+    <div class="panel-header">
+      <span class="panel-title">Up Next</span>
+      <span id="queue-count" style="font-family:var(--mono);font-size:11px;color:var(--text-dim);">— tracks</span>
+    </div>
+    <div id="queue-list">
+      <div class="loading" style="padding:60px 20px;">
+        <span style="color:var(--text-dim); font-size:12px;">No session active</span>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<!-- ─── Search overlay ────────────────────────────────────── -->
+<div id="search-overlay" onclick="closeSearch(event)">
+  <div class="search-modal">
+    <div class="panel-title" style="margin-bottom:12px;">Inject Track Into Queue</div>
+    <input type="text" id="search-input" placeholder="Search track name or artist..." oninput="debounceSearch()" onkeydown="if(event.key==='Escape')closeSearch()">
+    <div id="search-results"></div>
+  </div>
+</div>
+
+<!-- ─── Toasts ────────────────────────────────────────────── -->
+<div id="toast-container"></div>
+
+<script>
+// ─── State ────────────────────────────────────────────────
+const state = {
+  playing: false,
+  currentTrack: null,
+  sessionActive: false,
+  playlistId: null,
+  selectedCrates: new Set(),
+  config: {
+    target_energy: 0.65,
+    energy_direction: 'build',
+    min_tempo: 80,
+    max_tempo: 180,
+    transition_strictness: 0.7,
+    artist_cooldown: 4,
+    enable_harmonic_mixing: true,
+  },
+  pollingInterval: null,
+  searchTimeout: null,
+  vuAnimFrame: null,
+};
+
+// ─── Init ─────────────────────────────────────────────────
+document.addEventListener('DOMContentLoaded', () => {
+  checkAuth();
+  initWaveform();
+  initVU();
+});
+
+// ─── Auth ─────────────────────────────────────────────────
+async function checkAuth() {
+  const res = await api('/api/auth/status');
+  if (res.authenticated) {
+    document.getElementById('user-name').textContent = res.user.name;
+    document.getElementById('status-dot').classList.add('live');
+    loadPlaylists();
+    loadCrates();
+  } else {
+    document.getElementById('user-name').innerHTML = '<a href="/login" style="color:var(--green);text-decoration:none;font-family:var(--mono);font-size:12px;border:1px solid var(--green);padding:4px 12px;border-radius:2px;">⟶ LOGIN WITH SPOTIFY</a>';
+    if (res.error) {
+      toast('Auth error: ' + res.error, 'error');
+    }
+  }
+}
+
+// ─── Playlists ────────────────────────────────────────────
+async function loadPlaylists() {
+  const res = await api('/api/playlists');
+  const sel = document.getElementById('playlist-select');
+  sel.innerHTML = '<option value="">— Select playlist —</option>';
+  (res.playlists || []).forEach(p => {
+    const opt = document.createElement('option');
+    opt.value = p.id;
+    opt.textContent = `${p.name} (${p.track_count})`;
+    sel.appendChild(opt);
+  });
+}
+
+// ─── Crates ───────────────────────────────────────────────
+async function loadCrates() {
+  const res = await api('/api/crates');
+  const el = document.getElementById('crates-list');
+  const crates = res.crates || {};
+  const names = Object.keys(crates);
+
+  if (names.length === 0) {
+    el.innerHTML = `<div style="padding:20px;text-align:center;font-family:var(--mono);font-size:11px;color:var(--text-dim);">No crates loaded.<br>Load a playlist above.</div>`;
+    return;
+  }
+
+  el.innerHTML = '';
+  names.forEach(name => {
+    const c = crates[name];
+    const div = document.createElement('div');
+    div.className = 'crate-item' + (state.selectedCrates.has(name) ? ' active' : '');
+    div.onclick = () => toggleCrate(name, div);
+    div.innerHTML = `
+      <div>
+        <div class="crate-name">${name}</div>
+        <div class="crate-meta">${c.count} tracks</div>
+      </div>
+      <div class="crate-meta" style="text-align:right;">
+        ⚡ ${(c.avg_energy * 100).toFixed(0)}%<br>
+        ♩ ${c.avg_tempo.toFixed(0)} BPM
+      </div>
+    `;
+    el.appendChild(div);
+  });
+}
+
+function toggleCrate(name, el) {
+  if (state.selectedCrates.has(name)) {
+    state.selectedCrates.delete(name);
+    el.classList.remove('active');
+  } else {
+    state.selectedCrates.add(name);
+    el.classList.add('active');
+  }
+}
+
+function showLoadCrate() {
+  const f = document.getElementById('load-crate-form');
+  f.style.display = f.style.display === 'none' ? 'block' : 'none';
+}
+
+async function loadCrate() {
+  const playlistId = document.getElementById('playlist-select').value;
+  const crateName = document.getElementById('crate-name-input').value.trim();
+  if (!playlistId || !crateName) { toast('Select a playlist and enter a crate name', 'error'); return; }
+  toast(`Loading crate "${crateName}"...`, 'info');
+  const res = await api('/api/crates/load', {
+    method: 'POST',
+    body: JSON.stringify({ playlist_id: playlistId, crate_name: crateName })
+  });
+  if (res.loaded !== undefined) {
+    toast(`Crate "${crateName}" loaded — ${res.loaded} tracks`, 'success');
+    loadCrates();
+    document.getElementById('load-crate-form').style.display = 'none';
+  } else {
+    toast(res.error || 'Failed to load crate', 'error');
+  }
+}
+
+// ─── Session controls ─────────────────────────────────────
+function setEnergy(level) {
+  const map = { low: 0.35, mid: 0.65, high: 0.85 };
+  state.config.target_energy = map[level];
+  document.querySelectorAll('.control-row:first-child .seg-btn').forEach(b => b.classList.remove('active'));
+  event.target.classList.add('active');
+  document.getElementById('knob-energy').value = map[level] * 100;
+  updateKnob('energy', map[level] * 100);
+}
+
+function setArc(btn) {
+  document.querySelectorAll('[data-arc]').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  state.config.energy_direction = btn.dataset.arc;
+}
+
+function setHarmonic(val) {
+  state.config.enable_harmonic_mixing = val;
+  document.getElementById('harmonic-on').classList.toggle('active', val);
+  document.getElementById('harmonic-off').classList.toggle('active', !val);
+}
+
+function updateKnob(type, value) {
+  value = parseFloat(value);
+  switch(type) {
+    case 'energy':
+      state.config.target_energy = value / 100;
+      document.getElementById('val-energy').textContent = (value / 100).toFixed(2);
+      break;
+    case 'tempo-min':
+      state.config.min_tempo = value;
+      document.getElementById('val-tempo-min').textContent = `${value} BPM`;
+      break;
+    case 'tempo-max':
+      state.config.max_tempo = value;
+      document.getElementById('val-tempo-max').textContent = `${value} BPM`;
+      break;
+    case 'strictness':
+      state.config.transition_strictness = value / 100;
+      document.getElementById('val-strictness').textContent = (value / 100).toFixed(2);
+      break;
+    case 'cooldown':
+      state.config.artist_cooldown = Math.round(value);
+      document.getElementById('val-cooldown').textContent = `${Math.round(value)} tracks`;
+      break;
+  }
+  if (state.sessionActive) {
+    api('/api/session/config', { method: 'POST', body: JSON.stringify(state.config) });
+  }
+}
+
+async function setVolume(val) {
+  document.getElementById('val-volume').textContent = `${val}%`;
+  await api('/api/playback/volume', { method: 'POST', body: JSON.stringify({ volume: parseInt(val) }) });
+}
+
+// ─── Session ──────────────────────────────────────────────
+async function startSession() {
+  const payload = { ...state.config };
+  if (state.selectedCrates.size > 0) {
+    payload.allowed_crates = [...state.selectedCrates];
+  }
+  toast('Building session...', 'info');
+  const res = await api('/api/session/start', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+  if (res.ok) {
+    state.sessionActive = true;
+    state.playlistId = res.playlist_id;
+    toast(`Session ready — ${res.track_count} tracks`, 'success');
+    document.getElementById('reorder-btn').style.display = 'block';
+    document.getElementById('stats-row').style.display = 'flex';
+    document.getElementById('session-stats-mini').style.display = 'block';
+    loadQueue();
+    startPolling();
+    // Auto-play
+    await api('/api/playback/play', { method: 'POST', body: JSON.stringify({ uri: `spotify:playlist:${res.playlist_id}` }) });
+  } else {
+    toast(res.error || 'Failed to start session', 'error');
+  }
+}
+
+async function reorderSession() {
+  toast('Reordering queue...', 'info');
+  const res = await api('/api/session/reorder', { method: 'POST', body: JSON.stringify({}) });
+  if (res.ok) {
+    toast('Queue reordered', 'success');
+    loadQueue();
+  }
+}
+
+// ─── Queue ────────────────────────────────────────────────
+async function loadQueue() {
+  const res = await api('/api/session/queue');
+  renderQueue(res.queue || [], res.current_index || 0);
+  const count = res.total || 0;
+  document.getElementById('queue-count').textContent = `${count} tracks`;
+  updateStats();
+}
+
+function renderQueue(tracks, currentIdx) {
+  const el = document.getElementById('queue-list');
+  if (!tracks.length) {
+    el.innerHTML = '<div class="loading">No tracks in queue</div>';
+    return;
+  }
+  el.innerHTML = '';
+  tracks.forEach((t, i) => {
+    const energy = t.energy || 0.5;
+    const color = energyColor(energy);
+    const div = document.createElement('div');
+    div.className = 'queue-item' + (i === 0 ? ' current' : '');
+    div.innerHTML = `
+      <span class="queue-num">${i === 0 ? '▶' : i + 1}</span>
+      <img class="queue-thumb" src="${t.image_url || ''}" onerror="this.style.display='none'">
+      <div class="queue-info">
+        <div class="queue-title">${t.name}</div>
+        <div class="queue-artist">${t.artist}</div>
+      </div>
+      <div class="queue-energy" style="background:${color}; opacity:0.7;"></div>
+    `;
+    el.appendChild(div);
+  });
+
+  // Draw waveform
+  drawWaveform(tracks.slice(0, 30));
+}
+
+function energyColor(e) {
+  if (e < 0.3) return '#2979ff';
+  if (e < 0.5) return '#00b34e';
+  if (e < 0.7) return '#00e676';
+  if (e < 0.85) return '#ffd600';
+  return '#ff6d00';
+}
+
+// ─── Playback polling ─────────────────────────────────────
+function startPolling() {
+  if (state.pollingInterval) clearInterval(state.pollingInterval);
+  pollPlayback();
+  state.pollingInterval = setInterval(pollPlayback, 3000);
+}
+
+async function pollPlayback() {
+  const res = await api('/api/playback/state');
+  if (res.error) return;
+
+  state.playing = res.playing;
+  const btn = document.getElementById('play-pause-btn');
+  btn.textContent = state.playing ? '⏸' : '▶';
+  document.getElementById('album-art').classList.toggle('spinning', state.playing);
+
+  if (res.track) {
+    updateNowPlaying(res.track, res.progress_ms);
+  }
+}
+
+function updateNowPlaying(track, progressMs) {
+  if (!track) return;
+  const prevId = state.currentTrack?.id;
+  state.currentTrack = track;
+
+  document.getElementById('track-name').textContent = track.name;
+  document.getElementById('track-artist').textContent = track.artist;
+  document.getElementById('track-album').textContent = track.album;
+
+  if (track.image_url) {
+    document.getElementById('album-art').src = track.image_url;
+  }
+
+  // Progress
+  const pct = track.duration_ms > 0 ? (progressMs / track.duration_ms) * 100 : 0;
+  document.getElementById('progress-fill').style.width = `${pct}%`;
+  document.getElementById('time-current').textContent = formatTime(progressMs);
+  document.getElementById('time-total').textContent = formatTime(track.duration_ms);
+
+  // Stats badges
+  renderTrackStats(track);
+
+  // If new track, reload queue
+  if (prevId && prevId !== track.id) {
+    api('/api/session/played', { method: 'POST', body: JSON.stringify({ track_id: prevId }) });
+    loadQueue();
+  }
+}
+
+function renderTrackStats(track) {
+  const el = document.getElementById('track-stats');
+  const stats = [
+    { label: '⚡', val: track.energy ? `${(track.energy * 100).toFixed(0)}%` : '—' },
+    { label: '♩', val: track.tempo ? `${track.tempo.toFixed(0)} BPM` : '—' },
+    { label: '☺', val: track.valence ? `${(track.valence * 100).toFixed(0)}%` : '—' },
+    { label: '♪', val: track.danceability ? `${(track.danceability * 100).toFixed(0)}%` : '—' },
+  ];
+  el.innerHTML = stats.map(s =>
+    `<div class="stat-badge">${s.label} <span class="val">${s.val}</span></div>`
+  ).join('');
+}
+
+async function updateStats() {
+  const res = await api('/api/session/stats');
+  document.getElementById('stat-played').textContent = res.tracks_played || 0;
+  document.getElementById('stat-skipped').textContent = res.tracks_skipped || 0;
+  document.getElementById('stat-liked').textContent = res.tracks_liked || 0;
+  document.getElementById('stat-skiprate').textContent = `${((res.skip_rate || 0) * 100).toFixed(0)}%`;
+  document.getElementById('f-played').textContent = res.tracks_played || 0;
+  document.getElementById('f-queue').textContent = res.queue_length || 0;
+  document.getElementById('f-skipped').textContent = res.tracks_skipped || 0;
+  document.getElementById('f-liked').textContent = res.tracks_liked || 0;
+}
+
+// ─── Transport ────────────────────────────────────────────
+async function togglePlay() {
+  if (state.playing) {
+    await api('/api/playback/pause', { method: 'POST', body: '{}' });
+  } else {
+    await api('/api/playback/play', { method: 'POST', body: '{}' });
+  }
+  setTimeout(pollPlayback, 500);
+}
+
+async function skipNext() {
+  if (state.currentTrack) {
+    recordSkip();
+  }
+  await api('/api/playback/next', { method: 'POST', body: '{}' });
+  setTimeout(() => { pollPlayback(); loadQueue(); }, 800);
+}
+
+async function recordLike() {
+  if (!state.currentTrack) return;
+  await api('/api/session/like', { method: 'POST', body: JSON.stringify({ track_id: state.currentTrack.id }) });
+  const btn = document.getElementById('like-btn');
+  btn.textContent = '♥';
+  btn.style.color = 'var(--blue)';
+  toast(`Liked: ${state.currentTrack.name}`, 'success');
+  updateStats();
+}
+
+async function recordSkip() {
+  if (!state.currentTrack) return;
+  await api('/api/session/skip', { method: 'POST', body: JSON.stringify({ track_id: state.currentTrack.id }) });
+  updateStats();
+}
+
+// ─── Search / Inject ──────────────────────────────────────
+function openSearch() {
+  document.getElementById('search-overlay').classList.add('open');
+  document.getElementById('search-input').focus();
+}
+
+function closeSearch(e) {
+  if (!e || e.target === document.getElementById('search-overlay')) {
+    document.getElementById('search-overlay').classList.remove('open');
+    document.getElementById('search-results').innerHTML = '';
+    document.getElementById('search-input').value = '';
+  }
+}
+
+function debounceSearch() {
+  clearTimeout(state.searchTimeout);
+  state.searchTimeout = setTimeout(doSearch, 400);
+}
+
+async function doSearch() {
+  const q = document.getElementById('search-input').value.trim();
+  if (!q) { document.getElementById('search-results').innerHTML = ''; return; }
+  const res = await api(`/api/search?q=${encodeURIComponent(q)}`);
+  renderSearchResults(res.tracks || []);
+}
+
+function renderSearchResults(tracks) {
+  const el = document.getElementById('search-results');
+  if (!tracks.length) { el.innerHTML = '<div style="color:var(--text-dim);font-family:var(--mono);font-size:12px;padding:16px 0;">No results</div>'; return; }
+  el.innerHTML = '';
+  tracks.forEach(t => {
+    const div = document.createElement('div');
+    div.className = 'search-result';
+    div.innerHTML = `
+      <img src="${t.image_url || ''}" onerror="this.style.display='none'">
+      <div class="search-result-info">
+        <div class="search-result-name">${t.name}</div>
+        <div class="search-result-artist">${t.artist} — ${t.album}</div>
+      </div>
+      <button class="btn btn-green" style="font-size:10px;padding:5px 10px;" onclick="injectTrack('${t.id}', '${t.name.replace(/'/g, "\\'")}')">+ Queue</button>
+    `;
+    el.appendChild(div);
+  });
+}
+
+async function injectTrack(trackId, name) {
+  const res = await api('/api/session/inject', {
+    method: 'POST',
+    body: JSON.stringify({ track_id: trackId })
+  });
+  if (res.ok) {
+    toast(`Injected: ${name}`, 'success');
+    closeSearch();
+    loadQueue();
+  } else {
+    toast(res.error || 'Failed to inject track', 'error');
+  }
+}
+
+// ─── Waveform ─────────────────────────────────────────────
+function initWaveform() {
+  const canvas = document.getElementById('waveform-canvas');
+  canvas.width = canvas.offsetWidth;
+}
+
+function drawWaveform(tracks) {
+  const canvas = document.getElementById('waveform-canvas');
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width = canvas.offsetWidth;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  if (!tracks.length) return;
+
+  const barW = w / tracks.length - 2;
+
+  tracks.forEach((t, i) => {
+    const energy = t.energy || 0.5;
+    const barH = energy * (h - 8) + 4;
+    const x = i * (barW + 2);
+    const y = h - barH;
+
+    const color = energyColor(energy);
+    ctx.fillStyle = i === 0 ? '#ffffff' : color;
+    ctx.globalAlpha = i === 0 ? 1 : 0.5 + energy * 0.4;
+    ctx.fillRect(x, y, barW, barH);
+  });
+
+  ctx.globalAlpha = 1;
+}
+
+// ─── VU Meter ─────────────────────────────────────────────
+function initVU() {
+  const el = document.getElementById('vu-meter');
+  el.innerHTML = '';
+  for (let i = 0; i < 12; i++) {
+    const bar = document.createElement('div');
+    bar.className = 'vu-bar';
+    bar.id = `vu-${i}`;
+    el.appendChild(bar);
+  }
+  animateVU();
+}
+
+function animateVU() {
+  const bars = document.querySelectorAll('.vu-bar');
+  const base = state.playing ? 0.3 : 0.05;
+  bars.forEach((b, i) => {
+    const h = base + Math.random() * (state.playing ? 0.7 : 0.1);
+    b.style.height = `${h * 38}px`;
+    const color = h > 0.8 ? 'var(--red)' : h > 0.6 ? 'var(--yellow)' : 'var(--green)';
+    b.style.background = color;
+  });
+  requestAnimationFrame(() => setTimeout(animateVU, 80));
+}
+
+// ─── Utils ────────────────────────────────────────────────
+async function api(url, options = {}) {
+  const defaults = {
+    headers: { 'Content-Type': 'application/json' }
+  };
+  try {
+    const res = await fetch(url, { ...defaults, ...options });
+    return await res.json();
+  } catch (e) {
+    console.error('API error:', e);
+    return { error: e.message };
+  }
+}
+
+function formatTime(ms) {
+  if (!ms) return '0:00';
+  const s = Math.floor(ms / 1000);
+  return `${Math.floor(s / 60)}:${(s % 60).toString().padStart(2, '0')}`;
+}
+
+function toast(msg, type = 'info') {
+  const el = document.createElement('div');
+  el.className = `toast ${type}`;
+  el.textContent = msg;
+  document.getElementById('toast-container').appendChild(el);
+  setTimeout(() => el.remove(), 4000);
+}
+
+window.addEventListener('resize', () => {
+  const canvas = document.getElementById('waveform-canvas');
+  canvas.width = canvas.offsetWidth;
+});
+</script>
+</body>
+</html>
